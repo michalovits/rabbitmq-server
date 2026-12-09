@@ -454,10 +454,10 @@ declare_deleting(ExistingQ, Q) ->
             start_cluster(Q);
         {incomplete, DeletingQ, _} ->
             replace_deleting(DeletingQ, Q);
-        {error, {leftovers_with_quorum, Nodes}} ->
+        {leftovers_with_quorum, Nodes, _} ->
             {protocol_error, resource_locked,
-             "Cannot declare ~ts: a previous delete is partially complete "
-             "with members on ~w",
+             "Cannot declare ~ts: a previous delete is unfinished with "
+             "too many members still failing to delete, on ~w",
              [rabbit_misc:rs(QName), Nodes]};
         {error, timeout} ->
             metadata_store_timeout_error(QName);
@@ -1422,11 +1422,8 @@ delete(Q, _IfUnused, _IfEmpty, ActingUser) when ?amqqueue_is_quorum(Q) ->
             case delete_as_owner(Q, ActingUser, true) of
                 {incomplete, _, ReadyMsgs} ->
                     {ok, ReadyMsgs};
-                {error, {leftovers_with_quorum, Nodes}} ->
-                    {protocol_error, resource_locked,
-                     "Cannot finish deleting ~ts: too many members "
-                     "are unreachable, on ~w",
-                     [rabbit_misc:rs(amqqueue:get_name(Q)), Nodes]};
+                {leftovers_with_quorum, _, ReadyMsgs} ->
+                    {ok, ReadyMsgs};
                 Res ->
                     Res
             end;
@@ -1607,8 +1604,8 @@ delete_cluster_and_record(Q, ActingUser) ->
                     Size = length(QNodes -- Removing),
                     case length(Leftovers) >= Size div 2 + 1 of
                         true ->
-                            {error, {leftovers_with_quorum,
-                                     [Node || {_, Node} <- Leftovers]}};
+                            {leftovers_with_quorum,
+                             [Node || {_, Node} <- Leftovers], ReadyMsgs};
                         false ->
                             {incomplete, ReadyMsgs}
                     end

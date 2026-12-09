@@ -5519,15 +5519,14 @@ redeclare_small_group_partitioned_size_1_(Config) ->
                 ?DEFAULT_AWAIT),
 
     partition(Config, Server3),
+    ?assertMatch(#'queue.delete_ok'{},
+                 amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
     ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
-                amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
-    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
-    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
-                declare(Ch1b, QQ, Args)),
+                declare(Ch1, QQ, Args)),
 
     heal(Config, Server3),
-    Ch1c = rabbit_ct_client_helpers:open_channel(Config, Server1),
-    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1c, QQ, Args)),
+    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1b, QQ, Args)),
     ok.
 
 redeclare_small_group_partitioned_size_3(Config) ->
@@ -5562,15 +5561,14 @@ redeclare_small_group_partitioned_size_3_(Config) ->
     partition(Config, Minority),
 
     %% delete and redeclare on the majority side
+    ?assertMatch(#'queue.delete_ok'{},
+                 amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
     ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
-                amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
-    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
-    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
-                declare(Ch1b, QQ, Args)),
+                declare(Ch1, QQ, Args)),
 
     heal(Config, Minority),
-    Ch1c = rabbit_ct_client_helpers:open_channel(Config, Server1),
-    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1c, QQ, Args)),
+    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1b, QQ, Args)),
     ok.
 
 num_ready_messages(ServerId) ->
