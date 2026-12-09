@@ -454,6 +454,11 @@ declare_deleting(ExistingQ, Q) ->
             start_cluster(Q);
         {incomplete, DeletingQ, _} ->
             replace_deleting(DeletingQ, Q);
+        {error, {leftovers_with_quorum, Nodes}} ->
+            {protocol_error, resource_locked,
+             "Cannot declare ~ts: a previous delete is partially complete "
+             "with members on ~w",
+             [rabbit_misc:rs(QName), Nodes]};
         {error, timeout} ->
             metadata_store_timeout_error(QName);
         {protocol_error, _, _, _} ->
@@ -1417,6 +1422,11 @@ delete(Q, _IfUnused, _IfEmpty, ActingUser) when ?amqqueue_is_quorum(Q) ->
             case delete_as_owner(Q, ActingUser, true) of
                 {incomplete, _, ReadyMsgs} ->
                     {ok, ReadyMsgs};
+                {error, {leftovers_with_quorum, Nodes}} ->
+                    {protocol_error, resource_locked,
+                     "Cannot finish deleting ~ts: too many members "
+                     "are unreachable, on ~w",
+                     [rabbit_misc:rs(amqqueue:get_name(Q)), Nodes]};
                 Res ->
                     Res
             end;
@@ -1585,8 +1595,19 @@ delete_cluster_and_record(Q, ActingUser) ->
             _ = erpc_call(MetricsNode, rabbit_core_metrics, queue_deleted,
                           [QName], ?RPC_TIMEOUT),
             case Res of
-                ok -> {ok, ReadyMsgs};
-                kept -> {incomplete, ReadyMsgs}
+                ok ->
+                    {ok, ReadyMsgs};
+                kept ->
+                    Leftovers = lists:usort(
+                                  [S || {{N, _} = S, _} <- Unconfirmed,
+                                        N =:= Name]),
+                    case length(Leftovers) >= length(QNodes) div 2 + 1 of
+                        true ->
+                            {error, {leftovers_with_quorum,
+                                     [Node || {_, Node} <- Leftovers]}};
+                        false ->
+                            {incomplete, ReadyMsgs}
+                    end
             end
     end.
 

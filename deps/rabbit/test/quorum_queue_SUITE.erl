@@ -5510,9 +5510,8 @@ redeclare_small_group_partitioned_size_1_(Config) ->
     QName = rabbit_misc:r(<<"/">>, queue, QQ),
     Args = [{<<"x-queue-type">>, longstr, <<"quorum">>},
             {<<"x-quorum-initial-group-size">>, long, 1}],
-    %% producers will end up on either side of the partition
-    Ch1 = open_vhost_confirm_channel(Config, Server1, <<"/">>),
-    Ch3 = open_vhost_confirm_channel(Config, Server3, <<"/">>),
+    Ch1 = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    Ch3 = rabbit_ct_client_helpers:open_channel(Config, Server3),
     %% initial queue
     ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch3, QQ, Args)),
     ?awaitMatch([{online, [Server3]}],
@@ -5520,18 +5519,15 @@ redeclare_small_group_partitioned_size_1_(Config) ->
                 ?DEFAULT_AWAIT),
 
     partition(Config, Server3),
-    %% remade queue
-    ?assertMatch(#'queue.delete_ok'{},
-                 amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
-    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1, QQ, Args)),
-    %% publish attempts on both sides
-    publish(Ch1, QQ),
-    publish(Ch3, QQ),
-    Confirmed = length([Ch || Ch <- [Ch1, Ch3],
-                              amqp_channel:wait_for_confirms(Ch, 5) =:= true]),
+    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
+                amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
+    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
+                declare(Ch1b, QQ, Args)),
 
     heal(Config, Server3),
-    ?assertEqual(Confirmed, consistent_messages_total(Server1, QName)),
+    Ch1c = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1c, QQ, Args)),
     ok.
 
 redeclare_small_group_partitioned_size_3(Config) ->
@@ -5550,8 +5546,8 @@ redeclare_small_group_partitioned_size_3_(Config) ->
     QName = rabbit_misc:r(<<"/">>, queue, QQ),
     Args = [{<<"x-queue-type">>, longstr, <<"quorum">>},
             {<<"x-quorum-initial-group-size">>, long, 3}],
-    Ch1 = open_vhost_confirm_channel(Config, Server1, <<"/">>),
-    Ch5 = open_vhost_confirm_channel(Config, Server5, <<"/">>),
+    Ch1 = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    Ch5 = rabbit_ct_client_helpers:open_channel(Config, Server5),
     %% initial queue
     ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch5, QQ, Args)),
     [{leader, Server5}, {online, Online}] =
@@ -5566,32 +5562,16 @@ redeclare_small_group_partitioned_size_3_(Config) ->
     partition(Config, Minority),
 
     %% delete and redeclare on the majority side
-    ?assertMatch(#'queue.delete_ok'{},
-                 amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
-    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1, QQ, Args)),
-    %% publish attempts on both sides
-    publish(Ch1, QQ),
-    publish(Ch5, QQ),
-    Confirmed = length([Ch || Ch <- [Ch1, Ch5],
-                              amqp_channel:wait_for_confirms(Ch, 5) =:= true]),
+    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
+                amqp_channel:call(Ch1, #'queue.delete'{queue = QQ})),
+    Ch1b = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertExit({{shutdown, {server_initiated_close, 405, _}}, _},
+                declare(Ch1b, QQ, Args)),
 
     heal(Config, Minority),
-    ?assertEqual(Confirmed, consistent_messages_total(Server1, QName)),
+    Ch1c = rabbit_ct_client_helpers:open_channel(Config, Server1),
+    ?assertEqual({'queue.declare_ok', QQ, 0, 0}, declare(Ch1c, QQ, Args)),
     ok.
-
-consistent_messages_total(Server, QName) ->
-    {ok, Q} = rpc:call(Server, rabbit_amqqueue, lookup, [QName]),
-    case rpc:call(Server, ra, consistent_query,
-                  [amqqueue:get_pid(Q), {rabbit_fifo, query_messages_total, []}]) of
-        {ok, Total, _} -> Total;
-        Err -> Err
-    end.
-
-open_vhost_confirm_channel(Config, Node, VHost) ->
-    Conn = rabbit_ct_client_helpers:open_unmanaged_connection(Config, Node, VHost),
-    {ok, Ch} = amqp_connection:open_channel(Conn),
-    #'confirm.select_ok'{} = amqp_channel:call(Ch, #'confirm.select'{}),
-    Ch.
 
 num_ready_messages(ServerId) ->
     case ra:member_overview(ServerId) of
