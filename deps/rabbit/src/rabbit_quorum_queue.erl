@@ -1584,7 +1584,7 @@ delete_cluster_and_record(Q, ActingUser) ->
     rabbit_binding:delete_for_destination(QName, ActingUser),
     {ok, ReadyMsgs, _} = stat(Q),
     Servers = [{Name, Node} || Node <- QNodes],
-    MetricsNode = delete_cluster(QName, Servers),
+    {DeleteCommand, MetricsNode} = delete_cluster(QName, Servers),
     %% This also confirms that the members Ra deleted are gone.
     Unconfirmed = force_delete_queue(Q, Servers),
     notify_shutdown(Q),
@@ -1597,6 +1597,8 @@ delete_cluster_and_record(Q, ActingUser) ->
             case Res of
                 ok ->
                     {ok, ReadyMsgs};
+                kept when DeleteCommand =:= committed ->
+                    {incomplete, ReadyMsgs};
                 kept ->
                     Leftovers = lists:usort(
                                   [S || {{N, _} = S, _} <- Unconfirmed,
@@ -1613,7 +1615,10 @@ delete_cluster_and_record(Q, ActingUser) ->
             end
     end.
 
-%% Returns the node that holds the queue metrics.
+%% Returns the node that holds the queue metrics
+%% and whether the delete command committed.
+-spec delete_cluster(rabbit_amqqueue:name(), [ra:server_id()]) ->
+    {committed | uncommitted, node()}.
 delete_cluster(QName, Servers) ->
     Timeout = ?DELETE_TIMEOUT,
     case ra:delete_cluster(Servers, Timeout) of
@@ -1625,13 +1630,13 @@ delete_cluster(QName, Servers) ->
             after Timeout ->
                     erlang:demonitor(MRef, [flush])
             end,
-            LeaderNode;
+            {committed, LeaderNode};
         {error, {shutdown, delete}} ->
             ?LOG_WARNING(
               "While deleting ~ts, the ra cluster was already shutting "
               "down due to a concurrent delete. Proceeding with cleanup.",
               [rabbit_misc:rs(QName)]),
-            node();
+            {committed, node()};
         {error, {no_more_servers_to_try, Errs}} ->
             case lists:all(fun({{error, noproc}, _}) -> true;
                               (_) -> false
@@ -1645,13 +1650,13 @@ delete_cluster(QName, Servers) ->
                        " Attempting force delete.",
                       [rabbit_misc:rs(QName), Errs])
             end,
-            node();
+            {uncommitted, node()};
         %% The leader can exit during the call, for example when a concurrent
         %% `delete_member/3' removes it.
         {error, Reason} ->
             ?LOG_WARNING("Could not delete quorum '~ts': ~255p. Attempting "
                          "force delete.", [rabbit_misc:rs(QName), Reason]),
-            node()
+            {uncommitted, node()}
     end.
 
 %% Decorators such as federation identify a queue by its record as it was
